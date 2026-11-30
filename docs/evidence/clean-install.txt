@@ -1,0 +1,29 @@
+d4559b37abefeb3bfb0865ed731fa4f380707504
+python 3.10.4
+duckdb 1.5.6
+fastapi 0.162.5
+uvicorn 0.54.0
+psycopg_installed False
+course_import_lessons 75
+annotated-doc==0.0.6
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+duckdb==1.5.6
+exceptiongroup==1.3.2
+fastapi==0.162.5
+h11==0.16.0
+httptools==0.9.0
+idna==3.20
+opentelemetry-api==1.45.2
+pydantic==2.14.4
+pydantic_core==2.50.5
+python-dotenv==1.2.4
+PyYAML==6.0.4
+starlette==1.7.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+uvicorn==0.54.0
+watchfiles==1.3.0
+websockets==16.1.1

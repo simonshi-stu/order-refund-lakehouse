@@ -6,7 +6,9 @@
 
 ```bat
 rem 在本仓库根目录执行
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install fastapi "uvicorn[standard]"
+.venv\Scripts\python.exe -m pip install -r lake_project/requirements.txt
 start-course.cmd
 ```
 
@@ -61,11 +63,11 @@ start-course.cmd
 | --- | --- | --- |
 | 1 · 采集 | 读 `input.jsonl`，补 `core.write_raw_batch` | 1 个 confirmed manifest、6 行原始输入 |
 | 2 · 校验去重 | 在采集后补 `core.rebuild` | `accepted=5`、`duplicate=1`、`rejected=0`，行数守恒，5 个 Parquet 分区文件 |
-| 3 · 分区读回 | 补发布，写带日期条件的单日 SQL | 发布版可读；净额 -4,900；`Scanning Files: 1/2` |
-| 4 · 日报对账 | 改销售日报 SQL，写酒店间夜 SQL | 销售 9,900 / -4,900、合计 5,000；酒店 1/2/1；独立报表一致 |
+| 3 · 分区读回 | 切到 `service.py` 选完整参考补发布，再切回 `transform.sql` 写单日 SQL | 发布版可读；净额 -4,900；`Scanning Files: 1/2` |
+| 4 · 日报对账 | 将 `transform.sql` 改为完整销售日报，再在 `report.sql` 写酒店间夜 | 销售 9,900 / -4,900、合计 5,000；酒店 1/2/1；独立报表一致 |
 | 5 · 独立测试 | 用 `acceptance` 常量写断言 | 四文件存在，三条独立断言全部通过 |
 
-阶段按钮、逐文件草稿和提交历史沿用原画板；切换阶段不会清空其他文件草稿。`scripts/verify_lake_paths.py` 在独立临时目录中按 1→5 顺序累计实跑，并核对原始文件仍只有 1 个。
+阶段按钮、逐文件草稿和提交历史沿用原画板；切换阶段不会清空其他文件草稿。阶段 3 要先在 `service.py` 补发布，阶段 4 要同时改 `transform.sql` 与 `report.sql`；切换到已有草稿的非当前文件并载入完整预设时，确认替换即可。`scripts/verify_lake_paths.py` 在独立临时目录中按 1→5 顺序累计实跑，并核对原始文件仍只有 1 个。
 
 ### 2.2 DL12 发布失败恢复路径
 
@@ -79,6 +81,8 @@ start-course.cmd
 平台同时复核 `failed_published=false`、`old_readable=true`、`recovered=true`，不会只相信学生输出的 `ok`。
 
 ## 3. 架构
+
+![数据湖处理流程](flow.svg)
 
 ![数据湖教学架构](architecture.svg)
 
@@ -104,6 +108,17 @@ start-course.cmd
 真实 PostgreSQL 阶段把待发布事件放进业务事务的 outbox。文件系统确认与数据库确认之间仍可能崩溃，因此下游必须按 `event_id` 幂等，而不是假设消息绝不重复。
 
 ## 4. 数据字典
+
+### 4.0 事件身份、坏行与时间比较规则
+
+- **原始输入不修改**：每个原始 JSONL 文件按内容寻址并校验 SHA-256；拒收记录同时保存 `raw_file`、一基 `raw_line`、`raw_text`，可解析时另存 `raw_row`。
+- **比较字段**：同 `event_id` 比较原始事件对象中除 `arrived_at`、`raw_file`、`raw_line`、`run_id`、`payload_sha256` 外的所有字段，包括 `amount_cents`、`kind`、`order_id` 和完整 `payload`。
+- **时间归一化**：只把用于比较的 `event_time` 解析为带时区时间，再转成 UTC ISO-8601；例如 `2026-01-07T10:00:00+08:00` 与 `2026-01-07T02:00:00Z` 相同。`arrived_at` 不参与内容哈希，只用于选择最早有效投递；它和 `event_time` 都必须带时区。
+- **判定**：同 ID 同归一化内容为 `duplicate`；仅到达时间变化也判重复；同 ID 金额或其他业务字段变化为冲突并拒绝，不覆盖已接受值；冲突会阻止发布。
+- **坏输入**：JSON 解析失败记录 `JSON 解析失败：…`；合法但非对象的 `null`、数组、字符串、数字、布尔值记录 `记录不是 JSON 对象`。两种都只拒绝当前行，不中断整批，也不进入事实层。
+- **业务日**：事实层仍保留原始 `event_time` 写法，业务日由同一时刻按 `Asia/Shanghai` 派生，不因去重归一化改变报表分区。
+
+`lake_project.verify` 分别针对晚到重投、等价时区、金额冲突、合法非对象 JSON、坏 JSON 增加独立断言，并核对净额和原始文本。
 
 ### 4.1 原始事件 `raw_events`
 
@@ -154,10 +169,9 @@ start-course.cmd
 | 路径 | 含义 |
 | --- | --- |
 | `raw/batches/*.jsonl` | 不可变原始文件，文件名带内容哈希前缀 |
-| `raw/manifests/*.json` | 行数、SHA-256、来源、run_id 等清单 |
-| `raw/manifests/*.confirmed` | 原始文件持久化后的确认标记 |
-| `quarantine/` | 拒收、冲突与重复证据 |
-| `quality/latest.json` | 行数守恒、唯一性、冲突等质量结果 |
+| `raw/batches/*.manifest.json` | 行数、SHA-256、来源、run_id 等清单 |
+| `raw/batches/*.confirmed` | 原始文件持久化后的确认标记 |
+| `quality/latest.json` | 行数守恒、唯一性、冲突等质量结果；`rejected_rows` 保存隔离原因与原始行 |
 | `published/staging/<version>/` | 未切换的候选报表 |
 | `published/CURRENT` | 当前有效版本指针 |
 | `published/PREVIOUS` | 上一有效版本指针 |
@@ -182,7 +196,7 @@ start-course.cmd
 
 ### 同 ID 不同内容
 
-先停止自动发布，检查 `quarantine/` 与 `quality/latest.json`。冲突未解决时不得切 CURRENT；修复源数据或明确选择有效版本后，再重新构建和发布。
+先停止自动发布，检查 `quality/latest.json` 的 `rejected_rows`。冲突未解决时不得切 CURRENT；修复源数据或明确选择有效版本后，再重新构建和发布。
 
 ### 发布失败 / 错误版本回退
 
@@ -211,11 +225,21 @@ start-course.cmd
 | Python | 3.10.4 | 课程服务、采集与验收 |
 | DuckDB | 1.5.6 | SQL、Parquet、执行计划与独立读回 |
 | tzdata | 2026.6 | Windows `Asia/Shanghai` 时区 |
-| FastAPI / Uvicorn | 现有课程环境 | 本机 HTTP 画板 |
+| FastAPI / Uvicorn | 0.162.5 / 0.54.0（新虚拟环境） | 本机 HTTP 画板 |
 | PostgreSQL / psycopg | 未配置 `LAKE_PG_DSN`，**跳过** | DL04 隔离 schema outbox 真实验收 |
 | Kafka / Debezium | **未实测** | L2 CDC 投递 |
 | Spark | **未实测** | L2 分布式转换 |
 | S3 / Iceberg | **未实测** | L2 对象存储与表格式 |
+
+没有 PostgreSQL 时可完成 DL01–DL03、DL05–DL12；DL04 的四个网页同款检查会显示跳过，不影响后续先修。以后准备好隔离教学库，再执行：
+
+```bat
+.venv\Scripts\python.exe -m pip install "psycopg[binary]"
+set LAKE_PG_DSN=host=127.0.0.1 port=55433 dbname=course_lake user=course
+.venv\Scripts\python.exe -X utf8 scripts\verify_lake.py
+```
+
+DL04 每次创建 `lake_dl04_<随机后缀>` 隔离 schema，验收后删除；数据库账号只需对隔离教学库有建 schema 权限，不要使用生产连接串。真实通过后应看到 3 条 outbox 确认、净额 5,000，且 4 组 DL04 不再是跳过。
 
 L2 按以下顺序在真实隔离环境复现，不阻塞 L0：
 
@@ -262,6 +286,9 @@ DL 课程共用 `/api/course/run`，不是 12 个独立 HTTP 路径。核对脚�
 - [DL07 参考解 1/2 扫描截图](evidence/lake-dl07-pass.png)
 - [DL11 五阶段从零实战截图](evidence/lake-dl11-stages.png)
 - [DL11 390px 移动布局截图](evidence/lake-dl11-mobile.png)
+- [DL12 发布失败恢复截图](evidence/lake-dl12-recovery.png)
+- [DL12 390px 移动布局截图](evidence/lake-dl12-mobile.png)
+- [新虚拟环境安装与依赖证据](evidence/clean-install.txt)
 - [浏览器交互检查](evidence/browser-check.json)
 - [十二关 HTTP 验收日志](evidence/lake-course-verify.txt)
 - [DL11/DL12/DL07 独立目录验收日志](evidence/lake-paths.txt)
@@ -270,16 +297,17 @@ DL 课程共用 `/api/course/run`，不是 12 个独立 HTTP 路径。核对脚�
 - [旧课基础/事务/混淆冒烟](evidence/old-course-entry.txt)
 - [旧课全量回归日志](evidence/old-course-all.txt)
 
-本次结果：
+本次结果（干净目录 + 新虚拟环境，未安装 psycopg，未配置 `LAKE_PG_DSN`）：
 
-- DL01–DL12 网页同款路由：59/59 组符合预期；39 组参考解通过、16 组起始解按预期失败、4 组 DL04 因未配置 PostgreSQL 跳过（3 组参考解、1 组起始解）。
+- DL01–DL12 网页同款路由：59 组符合预期、失败 0；其中 39 组参考解通过、16 组起始解按预期失败、4 组 DL04 因未配置 PostgreSQL 跳过（3 组参考解、1 组起始解）。这不是 59 个全实跑通过。
 - DL11 五阶段独立目录累计实跑：5/5；同一目录只生成 1 个原始文件，最终净额 5,000。
-- DL12 独立目录恢复：崩溃、冲突、发布失败、迟到回填 4/4；发布失败场景证实旧版可读并恢复。
+- DL11 浏览器实操：阶段 1 起始解失败，修正后 1→5 阶段全部通过，五阶段累计标记 5/5；四个文件为 `service.py`、`transform.sql`、`report.sql`、`tests.py`。
+- DL12 独立目录恢复：崩溃、冲突、发布失败、迟到回填 4/4；发布失败场景证实旧版可读并恢复。浏览器选择「发布失败后恢复」实跑通过，结果区可见 `failed_published=false`、`old_readable=true`、`recovered=true`。
 - DL07 独立目录：`Scanning Files: 1/2`，实际读取 1 个文件。
-- 数据湖独立矩阵：12 项通过、1 项跳过、1 项未实测，失败 0。
+- 数据湖独立矩阵：17 项通过、1 项跳过、1 项未实测，失败 0；含晚到重投、等价时区、金额冲突、合法非对象 JSON、坏 JSON 五个针对性边界检查。
 - 原销售/酒店实验室：13/13。
 - 旧课程基础/事务/混淆：21/21。
 - 旧课程全量：可测量 40 组全部通过；另外 40 组因本机 PostgreSQL 未启动而返回跳过，全量脚本将这些依赖缺失计为非通过，不能把 80/80 当作实测。
-- 浏览器：错误解失败、参考解通过、真实回放、刷新恢复草稿、主动展开答案、390px 无横向溢出、控制台无错误。
+- 浏览器：使用本机 Chrome + Playwright（Qoder 内置浏览器等待可视面板超时后切换）；DL11 起始失败与五阶段修正、DL12 发布失败恢复均实跑。1440×1000 与 390×844 两种视口无横向溢出，控制台无错误。
 
 运行产物位于 `runs/`，已由 `.gitignore` 排除；交付仓库只保留代码、文档和截图，不包含学生运行数据或连接密钥。

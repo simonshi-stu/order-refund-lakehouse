@@ -1,5 +1,6 @@
 """固定合成样本；期望值独立写在 acceptance.py，不在这里由 SQL 推导。"""
 from copy import deepcopy
+import json
 
 EXPECTED_SALES_DAILY = {"2026-01-07": 9900, "2026-01-08": -4900}
 EXPECTED_SALES_TOTAL = 5000
@@ -97,6 +98,26 @@ def late_batch():
 def utc_batch():
     return [sales_event("p-utc", "o-utc", "payment", 700,
                         "2026-01-07T16:30:00+00:00", "2026-01-08T00:30:00+08:00")]
+
+
+def timezone_redelivery_batch():
+    first = baseline_batch()[0]
+    second = deepcopy(first)
+    second["event_time"] = "2026-01-07T02:00:00Z"
+    second["arrived_at"] = "2026-01-09T00:00:02+08:00"
+    return [first, second]
+
+
+def non_object_json_batch():
+    return [baseline_batch()[0], None, [], "not-an-event", 42, True]
+
+
+def malformed_json_text():
+    return canonical_line(baseline_batch()[0]) + '{"event_id": "broken",\n'
+
+
+def canonical_line(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
 
 
 def nullable_batch():

@@ -1,6 +1,20 @@
-{
-  "passed": true,
-  "failed": 0,
-  "report": "runs/lake-verify.json",
-  "evidence_dir": "runs/lake-acceptance/20261126-183336"
-}
+通过 | 正确净额、酒店间夜与单日 1/2 文件 | {"sales_daily": {"2026-01-07": 9900, "2026-01-08": -4900}, "sales_total": 5000, "hotel_nights": {"2026-01-07": 1, "2026-01-08": 2, "2026-01-09": 1}, "scan": "1/2", "files": ["<clean-dir>\\runs\\
+通过 | 不去重与按 order_id 去重均为 14900，验收判失败 | {"no_dedup_total": 14900, "order_id_dedup_total": 14900}
+通过 | 同批重跑原始不覆盖、结果不变 | {"replayed": true, "same_hashes": true, "daily": {"sales_daily": {"2026-01-07": 9900, "2026-01-08": -4900}, "sales_total": 5000, "hotel_nights": {}, "hotel_total": 0}}
+通过 | 晚到重投仅到达时间变化仍判重复 | {"counts": [1, 1, 0], "sales_total": 9900}
+通过 | 等价 +08:00/Z 业务时间判重复且保留原写法 | {"same_comparison_hash": true, "raw_timezone_preserved": "2026-01-07T02:00:00Z", "sales_total": 9900}
+通过 | 同 ID 金额变化仍冲突且不覆盖原值 | {"conflicts": 1, "published": false, "kept_amount_cents": 9900}
+通过 | 合法非对象 JSON 逐行拒绝且不崩溃 | {"rejected": 5, "reason": "记录不是 JSON 对象", "sales_total": 9900}
+通过 | 坏 JSON 记明原因并保留原始坏行 | {"rejected": 1, "reason": "JSON 解析失败：Expecting property name enclosed in double quotes: line 1 column 23 (char 22)", "raw_text_preserved": true, "sales_total": 9900}
+通过 | 空批可重跑且不伪造金额 | {"sales_daily": {}, "sales_total": 0, "hotel_nights": {}, "hotel_total": 0}
+通过 | 全坏批次隔离且不发布 | {"rejected": 3, "reasons": ["amount_cents 必须是整数分", "amount_cents 必须是整数分", "event_time/arrived_at 日期非法或缺少时区"]}
+通过 | 同 ID 不同内容隔离，旧版仍可读 | {"conflicts": 1, "old_version_still_readable": "report-02965297f0e9"}
+通过 | 写原始文件后确认前退出，重投不重复 | {"crash_confirmed": false, "retry_confirmed": true, "raw_files": 1}
+通过 | 迟到跨日只回填受影响分区 | {"affected": ["2026-01-06"], "unaffected_unchanged": true, "sales_daily": {"2026-01-06": 1200, "2026-01-07": 9900, "2026-01-08": -4900}}
+通过 | UTC 时间按 Asia/Shanghai 映射业务日 | {"sales_daily": {"2026-01-08": 700}, "sales_total": 700, "hotel_nights": {}, "hotel_total": 0}
+通过 | 新增可空字段兼容并保留 | {"sales_daily": {"2026-01-07": 9900, "2026-01-08": -4900, "2026-01-09": 800}, "nullable_field": "campaign_id=NULL"}
+通过 | 发布失败不切指针，回退读取旧版 | {"failed_kept": "report-33ac8ca90729", "new_version": "report-3fa2bc60338c", "rolled_back_to": "report-33ac8ca90729"}
+通过 | 日报可回溯到原始文件、行号和 run_id | {"fact": {"business_date": "2026-01-08", "event_id": "r1", "order_id": "o1", "kind": "refund", "amount_cents": 9900, "signed_cents": -9900, "event_time": "2026-01-08T09:00:00+08:00", "arrived_at": "2026-01-09T00:00:01+08:00", "source": "sal
+跳过 | 真实 PostgreSQL outbox | "未配置 LAKE_PG_DSN；基础 L0 全部使用 DuckDB，不计失败。"
+未实测 | Kafka/Debezium、Spark、S3/Iceberg | "按 L2 顺序提供复现命令；本机未搭建这些环境，不阻塞主线。"
+PASS

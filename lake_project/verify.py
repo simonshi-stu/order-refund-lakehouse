@@ -11,7 +11,7 @@ from pathlib import Path
 import duckdb
 
 from . import acceptance, core
-from .fixtures import bad_batch, baseline_batch, conflict_batch, hotel_batch, late_batch, nullable_batch, sales_batch, utc_batch
+from .fixtures import bad_batch, baseline_batch, conflict_batch, hotel_batch, late_batch, malformed_json_text, non_object_json_batch, nullable_batch, sales_batch, timezone_redelivery_batch, utc_batch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -76,6 +76,72 @@ def verify(keep_dir=None):
         assert second["quality"]["duplicate"] == acceptance.EXPECTED_DUPLICATES
         return {"replayed": manifest["replayed"], "same_hashes": True, "daily": second["reports"]["reconciliation"]}
     check("同批重跑原始不覆盖、结果不变", t_repeat)
+
+    def t_late_redelivery():
+        base = root("late-redelivery")
+        first = baseline_batch()[0]
+        retry = dict(first, arrived_at="2026-01-09T00:00:02+08:00")
+        core.write_raw_batch(base, [first, retry])
+        quality = core.rebuild(base)
+        assert (quality["accepted"], quality["duplicate"], quality["rejected"]) == (1, 1, 0), quality
+        assert core.daily_reports(base)[0] == {"2026-01-07": 9900}
+        return {"counts": [quality["accepted"], quality["duplicate"], quality["rejected"]], "sales_total": 9900}
+    check("晚到重投仅到达时间变化仍判重复", t_late_redelivery)
+
+    def t_timezone_redelivery():
+        base = root("timezone-redelivery")
+        core.write_raw_batch(base, timezone_redelivery_batch())
+        quality = core.rebuild(base)
+        assert (quality["accepted"], quality["duplicate"], quality["rejected"], quality["conflicts"]) == (1, 1, 0, 0), quality
+        records = core.collect(base)["classified"]
+        assert records[0]["payload_sha256"] == records[1]["payload_sha256"]
+        assert core.daily_reports(base)[0] == {"2026-01-07": 9900}
+        raw_lines = (base / records[1]["raw_file"]).read_text(encoding="utf-8").splitlines()
+        assert json.loads(raw_lines[records[1]["raw_line"] - 1])["event_time"] == "2026-01-07T02:00:00Z"
+        return {"same_comparison_hash": True, "raw_timezone_preserved": "2026-01-07T02:00:00Z", "sales_total": 9900}
+    check("等价 +08:00/Z 业务时间判重复且保留原写法", t_timezone_redelivery)
+
+    def t_amount_conflict():
+        base = root("amount-conflict")
+        original = baseline_batch()[0]
+        changed = dict(original, amount_cents=9901, arrived_at="2026-01-09T00:00:02+08:00")
+        core.write_raw_batch(base, [original, changed])
+        quality = core.rebuild(base)
+        published = core.publish(base)
+        assert quality["conflicts"] == 1 and published["published"] is False, (quality, published)
+        assert [r["amount_cents"] for r in core.read_sales(base)] == [9900]
+        assert "冲突" in quality["rejected_rows"][0]["reason"]
+        return {"conflicts": 1, "published": False, "kept_amount_cents": 9900}
+    check("同 ID 金额变化仍冲突且不覆盖原值", t_amount_conflict)
+
+    def t_non_object_json():
+        base = root("non-object-json")
+        out = core.run_pipeline(base, non_object_json_batch())
+        quality = out["quality"]
+        assert (quality["accepted"], quality["duplicate"], quality["rejected"]) == (1, 0, 5), quality
+        assert quality["conserved"] is True
+        assert all(r["reason"] == "记录不是 JSON 对象" for r in quality["rejected_rows"])
+        assert out["reports"]["reconciliation"]["sales_total"] == 9900
+        return {"rejected": 5, "reason": "记录不是 JSON 对象", "sales_total": 9900}
+    check("合法非对象 JSON 逐行拒绝且不崩溃", t_non_object_json)
+
+    def t_malformed_json():
+        base = root("malformed-json")
+        text = malformed_json_text()
+        core.write_raw_batch(base, [baseline_batch()[0]], raw_text=text)
+        quality = core.rebuild(base)
+        published = core.publish(base)
+        reconciliation = core.read_published(base)["reconciliation"]
+        assert published["published"] is True
+        assert (quality["accepted"], quality["rejected"]) == (1, 1), quality
+        rejected = quality["rejected_rows"][0]
+        assert rejected["reason"].startswith("JSON 解析失败："), rejected
+        assert rejected["raw_text"] == '{"event_id": "broken",'
+        assert rejected["raw_row"] is None
+        assert (base / rejected["raw_file"]).read_text(encoding="utf-8") == text
+        assert reconciliation["sales_total"] == 9900
+        return {"rejected": 1, "reason": rejected["reason"], "raw_text_preserved": True, "sales_total": 9900}
+    check("坏 JSON 记明原因并保留原始坏行", t_malformed_json)
 
     def t_empty():
         base = root("empty")
@@ -204,7 +270,7 @@ def verify(keep_dir=None):
 def main():
     report = verify()
     for item in report["results"]:
-        print(item["status"] + " | " + item["name"] + " | " + json.dumps(item["detail"], ensure_ascii=False)[:240])
+        print(item["status"] + " | " + item["name"] + " | " + json.dumps(item["detail"], ensure_ascii=False, default=str)[:240])
     print("PASS" if report["passed"] else "FAIL")
     return 0 if report["passed"] else 1
 

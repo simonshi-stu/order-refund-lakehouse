@@ -71,7 +71,14 @@ def business_date(event_time):
 
 def payload_hash(row):
     ignored = {"arrived_at", "raw_file", "raw_line", "run_id", "payload_sha256"}
-    return sha256_bytes(canonical_bytes({k: v for k, v in row.items() if k not in ignored}))
+    compared = {k: v for k, v in row.items() if k not in ignored}
+    try:
+        compared["event_time"] = datetime.fromisoformat(
+            str(compared["event_time"]).replace("Z", "+00:00")
+        ).astimezone(timezone.utc).isoformat()
+    except (TypeError, ValueError):
+        pass
+    return sha256_bytes(canonical_bytes(compared))
 
 
 def validate_event(row):
@@ -114,16 +121,18 @@ def validate_event(row):
         reasons.append("payload 必须是对象")
     try:
         business_date(row.get("event_time"))
-        datetime.fromisoformat(str(row.get("arrived_at")).replace("Z", "+00:00"))
+        arrived = datetime.fromisoformat(str(row.get("arrived_at")).replace("Z", "+00:00"))
+        if arrived.tzinfo is None:
+            raise ValueError("arrived_at 必须带时区偏移")
     except (TypeError, ValueError):
-        reasons.append("event_time/arrived_at 日期非法")
+        reasons.append("event_time/arrived_at 日期非法或缺少时区")
     return reasons
 
 
-def write_raw_batch(root, rows, run_id=None, crash_after_raw=False):
+def write_raw_batch(root, rows, run_id=None, crash_after_raw=False, raw_text=None):
     root = Path(root)
     run_id = run_id or new_run_id("ingest")
-    payload = b"".join(canonical_bytes(row) + b"\n" for row in rows)
+    payload = raw_text.encode("utf-8") if raw_text is not None else b"".join(canonical_bytes(row) + b"\n" for row in rows)
     digest = sha256_bytes(payload)
     batch_dir = root / "raw" / "batches"
     batch_dir.mkdir(parents=True, exist_ok=True)
@@ -147,7 +156,7 @@ def write_raw_batch(root, rows, run_id=None, crash_after_raw=False):
             "batch_id": raw_path.stem,
             "raw_file": raw_path.relative_to(root).as_posix(),
             "raw_sha256": digest,
-            "row_count": len(rows),
+            "row_count": sum(bool(line.strip()) for line in payload.decode("utf-8").splitlines()),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "source": sorted({str(r.get("source", "")) for r in rows if isinstance(r, dict)}),
             "confirmed": marker_path.exists(),
@@ -190,24 +199,28 @@ def load_raw(root):
         for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip():
                 continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError as exc:
-                row = {"_parse_error": str(exc)}
-            rows.append({
-                "row": row,
+            item = {
+                "row": None,
+                "raw_text": line,
                 "raw_file": rel,
                 "raw_line": line_no,
                 "run_id": manifest["run_id"],
                 "batch_id": manifest["batch_id"],
-            })
+            }
+            try:
+                item["row"] = json.loads(line)
+            except json.JSONDecodeError as exc:
+                item["parse_error"] = "JSON 解析失败：" + str(exc)
+            rows.append(item)
     return rows
 
 
 def collect(root):
     raw = load_raw(root)
     def arrival_key(item):
-        row = item.get("row", {})
+        row = item.get("row")
+        if not isinstance(row, dict):
+            return float("inf")
         try:
             dt = datetime.fromisoformat(str(row.get("arrived_at")).replace("Z", "+00:00"))
             if dt.tzinfo is None:
@@ -220,8 +233,8 @@ def collect(root):
     classified = []
     for item in raw:
         row = item["row"]
-        reasons = list(item.get("_parse_error", "").split()) if "_parse_error" in row else validate_event(row)
-        record = dict(item, reasons=reasons, payload_sha256=payload_hash(row) if isinstance(row, dict) else "")
+        reasons = [item["parse_error"]] if "parse_error" in item else validate_event(row)
+        record = dict(item, reasons=reasons, payload_sha256=payload_hash(row) if isinstance(row, dict) and not reasons else "")
         if reasons:
             record["classification"] = "rejected"
             classified.append(record)
@@ -396,7 +409,7 @@ def rebuild(root, dates=None, compact=True, split_files=False):
     quality["rejected_rows"] = [
         {"event_id": r["row"].get("event_id") if isinstance(r["row"], dict) else None,
          "raw_file": r["raw_file"], "raw_line": r["raw_line"], "run_id": r["run_id"],
-         "reason": "；".join(r["reasons"]), "raw_row": r["row"]}
+         "reason": "；".join(r["reasons"]), "raw_text": r["raw_text"], "raw_row": r["row"]}
         for r in collected["classified"] if r["classification"] == "rejected"
     ]
     quality["duplicates"] = [
