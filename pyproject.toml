@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "order-refund-lakehouse"
+version = "0.1.0"
+description = "A small, fully reproducible local lakehouse for order, refund and hotel events: dedup, late data, partition pruning, atomic publish and rollback."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Simon Shi" }]
+dependencies = ["duckdb==1.5.6", "tzdata==2026.6"]
+
+[project.scripts]
+lakehouse = "lake_project.cli:main"
+
+[tool.setuptools]
+packages = ["lake_project"]

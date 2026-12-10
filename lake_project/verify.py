@@ -13,11 +13,13 @@ import duckdb
 from . import acceptance, core
 from .fixtures import bad_batch, baseline_batch, conflict_batch, hotel_batch, late_batch, malformed_json_text, non_object_json_batch, nullable_batch, sales_batch, timezone_redelivery_batch, utc_batch
 
-ROOT = Path(__file__).resolve().parent.parent
+# 运行产物写到当前目录的 runs/（可用 LAKE_RUNS_DIR 改），不写进安装目录。
+def _runs_dir():
+    return Path(os.environ.get("LAKE_RUNS_DIR") or Path.cwd() / "runs")
 
 
 def verify(keep_dir=None):
-    keep_dir = Path(keep_dir) if keep_dir else ROOT / "runs" / "lake-acceptance" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    keep_dir = Path(keep_dir) if keep_dir else _runs_dir() / "lake-acceptance" / datetime.now().strftime("%Y%m%d-%H%M%S")
     keep_dir.mkdir(parents=True, exist_ok=True)
     results = []
 
@@ -262,8 +264,8 @@ def verify(keep_dir=None):
                          "scan_files": acceptance.EXPECTED_SCAN_FILES},
         "passed": failed == 0, "failed": failed, "results": results, "evidence_dir": str(keep_dir),
     }
-    (ROOT / "runs").mkdir(exist_ok=True)
-    (ROOT / "runs" / "lake-verify.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    _runs_dir().mkdir(parents=True, exist_ok=True)
+    (_runs_dir() / "lake-verify.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     return report
 
 
