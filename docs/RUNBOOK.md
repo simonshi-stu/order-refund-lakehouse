@@ -123,7 +123,7 @@ python -X utf8 -m lake_project.cli backfill --root runs/lake-demo --date 2026-01
 | Spark | **未实测** | L2 分布式转换 |
 | S3 / Iceberg | **未实测** | L2 对象存储与表格式 |
 
-没有 PostgreSQL 时，除 outbox 一项外的验收都能在纯 DuckDB 下完成；outbox 检查会显示「跳过」，不计失败。真实 outbox 的交互练习在[数据库学习实验室](https://github.com/simonshi-stu/database-learning-lab)的数据湖课程里。
+除 outbox 一项外，验收都在纯 DuckDB 下完成。本项目目前没有真实 outbox 验收，这一项总是显示「跳过」，不计失败。
 
 L2 按以下顺序在真实隔离环境复现，不阻塞 L0：
 

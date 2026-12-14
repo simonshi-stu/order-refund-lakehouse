@@ -103,7 +103,7 @@ docs/             架构图、数据字典与恢复手册、验收输出
 
 ## 交互练习
 
-这个数据湖最早是[数据库学习实验室](https://github.com/simonshi-stu/database-learning-lab)里的一条进阶路线。那里有 12 关交互练习（DL01–DL12），从数事件、去重、分区裁剪一直到从零交付和故障恢复。练习会调用本仓库的 `exercises.py` 和 `student.py`。
+这个数据湖最早是[数据库学习实验室](https://github.com/simonshi-stu/database-learning-lab)里一条进阶路线的草稿，那条路线没有并入实验室主线，目前没有配套的交互练习。`exercises.py`（用子进程运行一段学习者代码并带超时）和 `student.py`（读原始批次、暂存并发布的辅助函数）保留在这里，可以直接 import 使用。
 
 ## License
 
